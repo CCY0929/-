@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>影视档案馆 - 全能自适应版</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #0f0f0f; color: #e5e5e5; font-family: sans-serif; overflow-y: scroll; }
+        .card-hover:hover { transform: translateY(-4px); box-shadow: 0 10px 20px rgba(0,0,0,0.7); z-index: 10; border-color: #e50914; }
+        .btn-active:active { transform: scale(0.95); opacity: 0.8; }
+        [v-cloak] { display: none; }
+        .modal-left { width: 380px; flex-shrink: 0; background: #181818; border-right: 1px solid #333; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+        .modal-right { flex: 1; background: #fff; position: relative; display: flex; flex-direction: column; }
+        .web-frame { width: 100%; flex: 1; border: none; background: #fff; }
+        .poster-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+        .poster-item { cursor: pointer; border-radius: 6px; overflow: hidden; border: 2px solid transparent; transition: all 0.2s; aspect-ratio: 2/3; position: relative; }
+        .poster-item:hover { border-color: #e50914; transform: scale(1.05); z-index: 2; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #1a1a1a; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #333; border-radius: 10px; }
+        .animate-fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .iframe-notice { position: absolute; top: 0; left: 0; width: 100%; padding: 4px; background: #fef0f0; color: #f56c6c; font-size: 10px; text-align: center; pointer-events: none; z-index: 10; opacity: 0.8; }
+        
+        .mode-badge { font-size: 10px; padding: 2px 8px; border-radius: 4px; border: 1px solid #333; display: flex; align-items: center; gap: 4px; }
+        .mode-local { color: #aaa; background: #222; }
+        .mode-cloud { color: #4ade80; background: rgba(74, 222, 128, 0.1); border-color: rgba(74, 222, 128, 0.2); }
+    </style>
+</head>
+<body>
+
+<div id="app" v-cloak class="min-h-screen flex flex-col">
+    <!-- 顶部导航 -->
+    <nav class="sticky top-0 z-40 bg-[#0f0f0f]/95 border-b border-gray-800 px-6 py-4 backdrop-blur-md">
+        <div class="max-w-[1800px] mx-auto flex flex-col xl:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-4 shrink-0">
+                <h1 class="text-xl font-bold text-white tracking-tighter">影视档案馆</h1>
+                <div class="flex flex-col gap-1">
+                    <div v-if="isBatchFetching" class="text-[10px] text-red-500 font-bold">
+                        <i class="fas fa-sync fa-spin"></i> 匹配海报中 {{ batchProgress }}/{{ missingPosterCount }}
+                    </div>
+                    <!-- 模式指示器 -->
+                    <div class="mode-badge" :class="storageMode === 'cloud' ? 'mode-cloud' : 'mode-local'">
+                        <i class="fas" :class="storageMode === 'cloud' ? 'fa-cloud' : 'fa-save'"></i>
+                        {{ storageMode === 'cloud' ? '云端同步版' : '本地存储版' }}
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex gap-1.5 bg-gray-900 p-1 rounded-full border border-gray-800">
+                <button v-for="cat in ['all', '电影', '电视剧', '动漫', '纪录片']" 
+                    @click="filterCat = cat" 
+                    :class="filterCat === cat ? 'bg-red-600 text-white shadow-lg' : 'text-gray-500 hover:text-gray-300'" 
+                    class="px-5 py-1.5 rounded-full transition-all flex flex-col items-center min-w-[70px]">
+                    <span class="text-xs font-bold leading-none mb-1">{{ cat === 'all' ? '全部' : cat }}</span>
+                    <span class="text-[9px] opacity-70 font-mono font-bold">{{ getCategoryCount(cat) }}</span>
+                </button>
+            </div>
+
+            <div class="flex items-center gap-4 flex-1 max-w-2xl w-full">
+                <div class="relative flex-1">
+                    <i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"></i>
+                    <input type="text" v-model="searchTerm" placeholder="搜寻档案..." class="w-full bg-[#1a1a1a] border border-gray-700 rounded-full pl-11 pr-4 py-2.5 text-sm focus:outline-none focus:border-red-600 transition-all text-white">
+                </div>
+                
+                <button @click="showImportModal = true" class="bg-white/10 hover:bg-white/20 text-white px-5 py-2.5 rounded-full text-xs font-bold transition-all flex items-center gap-2 border border-white/5 shrink-0">
+                    <i class="fas fa-file-import"></i> 批量导入
+                </button>
+
+                <button @click="openAddModal" class="bg-red-600 hover:bg-red-700 text-white w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition-all hover:scale-110 btn-active shrink-0">
+                    <i class="fas fa-plus"></i>
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 主区域 -->
+    <main class="flex-1 max-w-[1800px] mx-auto p-6 w-full">
+        <div v-if="loading" class="flex flex-col items-center justify-center py-40 animate-fade-in">
+            <i class="fas fa-circle-notch fa-spin text-4xl text-red-600 mb-4"></i>
+            <p class="text-gray-500">正在初始化档案馆...</p>
+        </div>
+
+        <div v-else-if="searchTerm && filteredMovies.length === 0" class="mb-8 p-16 bg-[#141414] rounded-3xl border border-gray-800 text-center animate-fade-in shadow-2xl">
+            <h3 class="text-xl font-bold text-white mb-2">未找到 "{{ searchTerm }}"</h3>
+            <button @click="searchAndShowResults" class="mt-4 bg-red-600 hover:bg-red-700 text-white px-10 py-3 rounded-full font-bold btn-active">
+                <i class="fas fa-globe mr-2"></i> 开启内嵌搜索
+            </button>
+        </div>
+
+        <div v-else-if="movies.length === 0" class="flex flex-col items-center justify-center py-40 text-center animate-fade-in">
+            <h2 class="text-2xl font-bold text-white mb-3">您的档案馆目前为空</h2>
+            <p class="text-gray-500 max-w-sm mb-10 leading-relaxed">{{ storageMode === 'cloud' ? '数据将安全存储在云端。' : '数据将存储在您的本地浏览器中。' }}</p>
+            <button @click="showImportModal = true" class="px-12 py-4 bg-red-600 hover:bg-red-700 text-white rounded-full font-bold text-lg shadow-2xl btn-active">
+                批量导入影单
+            </button>
+        </div>
+
+        <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-6 pb-20">
+            <div v-for="movie in filteredMovies" :key="movie.id" 
+                 class="group relative bg-[#141414] rounded-xl overflow-hidden border border-gray-800 transition-all duration-300 card-hover flex flex-col cursor-pointer shadow-lg"
+                 @click="openEditModal(movie)">
+                <div class="relative aspect-[2/3] bg-gray-900 overflow-hidden">
+                    <img v-if="movie.poster" :src="movie.poster" class="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" loading="lazy" @error="handleImgError">
+                    <div v-else class="w-full h-full flex flex-col items-center justify-center p-4 text-center text-gray-800 font-black text-5xl">
+                        {{ movie.name.charAt(0) }}
+                    </div>
+                    <div class="absolute top-2 right-2 z-10">
+                        <div v-if="movie.isWatched" class="bg-blue-600 text-[9px] font-bold text-white px-2 py-0.5 rounded-full shadow-lg">已看</div>
+                        <div v-else class="bg-black/60 text-[9px] font-bold text-gray-300 px-2 py-0.5 rounded-full border border-gray-700 backdrop-blur-md">想看</div>
+                    </div>
+                    <div class="absolute inset-0 bg-black/80 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-30">
+                        <button @click.stop.prevent="toggleWatch(movie)" class="w-12 h-12 rounded-full flex items-center justify-center shadow-2xl hover:scale-110 transition-transform btn-active" :class="movie.isWatched ? 'bg-gray-700 text-gray-300' : 'bg-blue-600 text-white'">
+                            <i :class="movie.isWatched ? 'fas fa-eye-slash text-xl' : 'fas fa-check text-xl'"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="p-3 bg-[#181818] border-t border-gray-800 z-20">
+                    <h3 class="text-sm font-bold text-gray-200 truncate group-hover:text-red-500">{{ movie.name }}</h3>
+                    <div class="flex justify-between items-center mt-1">
+                        <span class="text-[10px] text-gray-500">{{ movie.category }}</span>
+                        <span class="text-[10px] text-gray-600 font-mono">{{ movie.year || '----' }}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 批量导入模态框 -->
+    <div v-if="showImportModal" class="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 backdrop-blur-md" @click.self="showImportModal = false">
+        <div class="bg-[#181818] w-full max-w-2xl rounded-3xl border border-gray-700 shadow-2xl flex flex-col overflow-hidden animate-fade-in">
+            <div class="p-6 border-b border-gray-800 flex justify-between items-center bg-[#202020]">
+                <h2 class="text-xl font-bold text-white">批量导入影单</h2>
+                <button @click="showImportModal = false" class="text-gray-500 hover:text-white"><i class="fas fa-times text-xl"></i></button>
+            </div>
+            <div class="p-8"><textarea v-model="rawImportText" placeholder="在此粘贴影单文本...&#10;格式示例：&#10;电影：盗梦空间、星际穿越&#10;电视剧：绝命毒师" class="w-full h-80 bg-black border border-gray-800 rounded-2xl p-5 text-sm text-gray-300 focus:border-red-600 outline-none resize-none custom-scrollbar"></textarea></div>
+            <div class="p-6 border-t border-gray-800 flex justify-end gap-4 bg-[#202020]">
+                <button @click="showImportModal = false" class="px-8 py-2.5 text-gray-400">取消</button>
+                <button @click="handleBatchImport" class="px-10 py-2.5 bg-red-600 text-white rounded-full font-bold btn-active">确认并收录</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 详情浏览面板 -->
+    <div v-if="editingMovie" class="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4 backdrop-blur-md" @click.self="closeEdit">
+        <div class="bg-[#141414] w-full max-w-7xl rounded-2xl border border-gray-700 shadow-2xl overflow-hidden flex flex-col h-[90vh] animate-fade-in">
+            <div class="h-16 bg-black border-b border-gray-800 flex items-center justify-between px-8 shrink-0">
+                <div class="flex items-center gap-8">
+                    <h2 class="text-xl font-bold text-white truncate max-w-sm">{{ editingMovie.name }}</h2>
+                    <div class="flex bg-gray-900 rounded-full p-1 gap-1 border border-gray-800">
+                        <button @click="webMode='tmdb'" :class="webMode==='tmdb'?'bg-red-600 text-white':'text-gray-500'" class="px-4 py-1 text-xs rounded-full font-bold">TMDB搜索</button>
+                        <button @click="webMode='douban'" :class="webMode==='douban'?'bg-[#007722] text-white':'text-gray-500'" class="px-4 py-1 text-xs rounded-full font-bold">豆瓣查询</button>
+                        <button @click="webMode='bing_img'" :class="webMode==='bing_img'?'bg-blue-600 text-white':'text-gray-500'" class="px-4 py-1 text-xs rounded-full font-bold">找海报</button>
+                        <button @click="webMode='baike'" :class="webMode==='baike'?'bg-blue-800 text-white':'text-gray-500'" class="px-4 py-1 text-xs rounded-full font-bold">百度百科</button>
+                    </div>
+                </div>
+                <button @click="closeEdit" class="text-gray-400 hover:text-white bg-gray-800 hover:bg-red-600 w-10 h-10 rounded-full flex items-center justify-center"><i class="fas fa-times"></i></button>
+            </div>
+            <div class="flex flex-1 overflow-hidden">
+                <div class="modal-left custom-scrollbar">
+                    <div class="w-full aspect-[2/3] bg-black rounded-xl border border-gray-700 overflow-hidden relative group shrink-0 shadow-2xl">
+                        <img :src="editingMovie.poster || 'https://via.placeholder.com/300x450?text=No+Poster'" class="w-full h-full object-cover">
+                        <div class="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center text-white text-[11px] text-center p-6">
+                            <i class="fas fa-mouse-pointer text-3xl mb-4"></i><p>拖拽右侧图片到此处更新海报</p>
+                        </div>
+                    </div>
+                    <button @click="toggleWatch(editingMovie)" class="w-full py-3.5 rounded-xl font-bold text-sm mt-4 shadow-lg flex items-center justify-center gap-2" :class="editingMovie.isWatched ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-500'">
+                        <i :class="editingMovie.isWatched ? 'fas fa-check-circle' : 'far fa-circle'"></i> {{ editingMovie.isWatched ? '状态：已看' : '状态：想看' }}
+                    </button>
+                    <div class="space-y-4 shrink-0 mt-4">
+                        <div><label class="text-[10px] text-gray-600 font-bold block mb-2">片名</label><input v-model="editingMovie.name" class="w-full bg-[#222] border border-gray-700 rounded-lg p-3 text-sm text-white"></div>
+                        <div><div class="flex justify-between items-center mb-2"><label class="text-[10px] text-gray-600 font-bold uppercase">海报链接</label><button @click="togglePosterSearch" class="text-[10px] text-red-500 font-bold">智能搜图</button></div><input v-model="editingMovie.poster" @drop.prevent="handleDrop" @dragover.prevent placeholder="可拖拽右侧图片..." class="w-full bg-[#222] border border-gray-700 rounded-lg p-3 text-xs text-gray-400 font-mono"></div>
+                        <div v-if="showPosterSearch" class="bg-[#111] p-4 rounded-xl border border-gray-800"><div v-if="posterSearching" class="text-center py-6 text-xs text-gray-500"><i class="fas fa-sync fa-spin mr-3"></i> 匹配中...</div><div v-else class="poster-grid"><div v-for="p in posterResults" :key="p" @click="editingMovie.poster = p" class="poster-item"><img :src="p" loading="lazy"></div></div></div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div><label class="text-[10px] text-gray-600 font-bold block mb-2">分类</label><select v-model="editingMovie.category" class="w-full bg-[#222] border border-gray-700 rounded-lg p-3 text-sm text-white outline-none"><option>电影</option><option>电视剧</option><option>动漫</option><option>纪录片</option></select></div>
+                            <div><label class="text-[10px] text-gray-600 font-bold block mb-2">年份</label><input v-model="editingMovie.year" class="w-full bg-[#222] border border-gray-700 rounded-lg p-3 text-sm text-white"></div>
+                        </div>
+                    </div>
+                    <button @click="deleteMovie" class="mt-8 text-gray-700 text-[10px] hover:text-red-500 font-bold"><i class="fas fa-trash-alt mr-2"></i> 删除档案</button>
+                </div>
+                <div class="modal-right">
+                    <div class="iframe-notice" v-if="webMode==='tmdb' || webMode==='douban'">部分网站禁止内嵌登录，建议在当前页面浏览内容</div>
+                    <iframe :src="getWebUrl()" class="web-frame" sandbox="allow-forms allow-scripts allow-same-origin allow-popups"></iframe>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 添加影片模态框 -->
+    <div v-if="showAddModal" class="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4 backdrop-blur-md" @click.self="showAddModal = false">
+        <div class="bg-[#181818] w-full max-w-xl rounded-3xl border border-gray-700 shadow-2xl flex flex-col max-h-[75vh] animate-fade-in">
+            <div class="p-6 border-b border-gray-800 flex justify-between items-center bg-[#202020]"><h2 class="text-lg font-bold text-white">收录新影视剧</h2><button @click="showAddModal = false" class="text-gray-500 hover:text-white"><i class="fas fa-times text-xl"></i></button></div>
+            <div class="p-6 flex gap-3 border-b border-gray-800"><input v-model="searchQuery" @keyup.enter="searchTMDB" placeholder="搜全网数据..." class="flex-1 bg-black border border-gray-800 rounded-full px-5 py-3 text-sm text-white focus:border-red-600 outline-none"><button @click="searchTMDB" class="bg-red-600 text-white px-8 py-3 rounded-full text-sm font-bold">搜索</button></div>
+            <div class="p-4 space-y-3 max-h-[50vh] overflow-y-auto custom-scrollbar">
+                <div v-for="res in searchResults" :key="res.id" @click="addFromResult(res)" class="flex gap-5 p-4 rounded-2xl hover:bg-white/5 cursor-pointer group transition-all border border-transparent hover:border-gray-700">
+                    <img :src="res.poster_path ? 'https://image.tmdb.org/t/p/w92' + res.poster_path : 'https://via.placeholder.com/45x68'" class="w-14 h-20 object-cover rounded-lg shadow-xl bg-gray-900 transition-transform group-hover:scale-105">
+                    <div class="flex-1"><div class="text-base font-bold text-gray-200 group-hover:text-red-500">{{ res.title || res.name }}</div><div class="text-xs text-gray-500 mt-2 flex items-center gap-3"><span class="bg-gray-800 px-2 py-0.5 rounded-full text-[10px]">{{ res.media_type === 'tv' ? '电视剧' : '电影' }}</span><span>{{ (res.release_date || res.first_air_date || '').substring(0,4) }}</span></div></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+import { getAuth, onAuthStateChanged, signInAnonymously, signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, updateDoc, query } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+const TMDB_API_KEY = "48822a3e108d208a6ae3e604686e9826";
+
+const { createApp, ref, computed, onMounted, watch } = Vue;
+
+createApp({
+    setup() {
+        const movies = ref([]);
+        const userId = ref(null);
+        const loading = ref(true);
+        const storageMode = ref('local'); // 'local' or 'cloud'
+        
+        // 状态变量
+        const filterCat = ref('all');
+        const searchTerm = ref('');
+        const isBatchFetching = ref(false);
+        const batchProgress = ref(0);
+        const editingMovie = ref(null);
+        const webMode = ref('tmdb');
+        const showAddModal = ref(false);
+        const showImportModal = ref(false);
+        const rawImportText = ref('');
+        const searchQuery = ref('');
+        const searchResults = ref([]);
+        const searching = ref(false);
+        const showPosterSearch = ref(false);
+        const posterResults = ref([]);
+        const posterSearching = ref(false);
+
+        // Firebase 实例
+        let db = null;
+        let auth = null;
+        let appId = 'movie-archive-local';
+
+        // 初始化
+        onMounted(async () => {
+            try {
+                // 1. 尝试初始化云端
+                if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                    const firebaseConfig = JSON.parse(__firebase_config);
+                    const app = initializeApp(firebaseConfig);
+                    auth = getAuth(app);
+                    db = getFirestore(app);
+                    appId = typeof __app_id !== 'undefined' ? __app_id : 'movie-archive-pro';
+                    
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    
+                    // 监听云端数据
+                    onAuthStateChanged(auth, (user) => {
+                        if (user) {
+                            userId.value = user.uid;
+                            storageMode.value = 'cloud';
+                            const movieCol = collection(db, 'artifacts', appId, 'users', user.uid, 'movies');
+                            onSnapshot(movieCol, (snapshot) => {
+                                movies.value = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                                loading.value = false;
+                                checkAndFillPostersSilent();
+                            });
+                        }
+                    });
+                } else {
+                    throw new Error("No cloud config");
+                }
+            } catch (e) {
+                // 2. 降级到本地模式
+                console.log("Switching to Local Mode");
+                storageMode.value = 'local';
+                const localData = localStorage.getItem('my_movies_local_v1');
+                if (localData) {
+                    movies.value = JSON.parse(localData);
+                    checkAndFillPostersSilent();
+                }
+                loading.value = false;
+                
+                // 本地模式需要手动监听变化保存
+                watch(movies, (newVal) => {
+                    if (storageMode.value === 'local') {
+                        localStorage.setItem('my_movies_local_v1', JSON.stringify(newVal));
+                    }
+                }, { deep: true });
+            }
+        });
+
+        // 统一的数据操作层
+        const saveData = async (action, movieData) => {
+            if (storageMode.value === 'cloud' && userId.value && db) {
+                try {
+                    const docRef = doc(db, 'artifacts', appId, 'users', userId.value, 'movies', movieData.id);
+                    if (action === 'set') await setDoc(docRef, movieData);
+                    if (action === 'update') await updateDoc(docRef, movieData);
+                    if (action === 'delete') await deleteDoc(docRef);
+                } catch(e) { console.error("Cloud Error", e); }
+            } else {
+                // Local Mode Logic
+                if (action === 'set') {
+                    // Check if exists
+                    const idx = movies.value.findIndex(m => m.id === movieData.id);
+                    if (idx === -1) movies.value.unshift(movieData);
+                }
+                if (action === 'update') {
+                    const idx = movies.value.findIndex(m => m.id === movieData.id);
+                    if (idx !== -1) {
+                        movies.value[idx] = { ...movies.value[idx], ...movieData };
+                    }
+                }
+                if (action === 'delete') {
+                    movies.value = movies.value.filter(m => m.id !== movieData.id);
+                }
+                // Watcher handles localStorage save
+            }
+        };
+
+        const getCategoryCount = (cat) => {
+            if (cat === 'all') return movies.value.length;
+            return movies.value.filter(m => m.category === cat).length;
+        };
+
+        const toggleWatch = async (m) => {
+            const newVal = !m.isWatched;
+            // 乐观更新 UI
+            const target = movies.value.find(item => item.id === m.id);
+            if(target) target.isWatched = newVal;
+            if(editingMovie.value && editingMovie.value.id === m.id) editingMovie.value.isWatched = newVal;
+            
+            await saveData('update', { id: m.id, isWatched: newVal });
+        };
+
+        const handleBatchImport = async () => {
+            if (!rawImportText.value.trim()) return;
+            const lines = rawImportText.value.split('\n');
+            let currentCategory = '电影';
+            
+            // 临时数组用于去重
+            const importList = [];
+
+            for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed) continue;
+                const categoryMatch = trimmed.match(/^([【\[\s]*)([^：:】\]\s]{1,10})([：:】\]\s]*)(.*)$/);
+                let content = trimmed;
+                if (categoryMatch) {
+                    const possibleCat = categoryMatch[2].trim();
+                    if (['电影','电视剧','动漫','纪录片'].includes(possibleCat)) {
+                        currentCategory = possibleCat;
+                        content = categoryMatch[4].trim();
+                    }
+                }
+                const items = content.split(/[、,，;；\t/\|]+/).map(i => i.trim().replace(/^\d+[\.、\s]*/, '')).filter(i => i.length > 1);
+                
+                for (const name of items) {
+                    const cleanName = name.replace(/[\(（]\d{4}[\)）]$/, '').trim();
+                    if (!movies.value.some(m => m.name === cleanName) && !importList.some(i => i.name === cleanName)) {
+                        importList.push({
+                            id: Date.now() + Math.random().toString(36).substr(2, 9),
+                            name: cleanName,
+                            category: currentCategory,
+                            isWatched: false,
+                            poster: '',
+                            year: '',
+                            addedAt: Date.now()
+                        });
+                    }
+                }
+            }
+
+            // 批量保存
+            if (storageMode.value === 'local') {
+                movies.value = [...importList, ...movies.value];
+            } else {
+                for(const item of importList) {
+                    await saveData('set', item);
+                }
+            }
+            
+            rawImportText.value = '';
+            showImportModal.value = false;
+            checkAndFillPostersSilent();
+        };
+
+        const checkAndFillPostersSilent = async () => {
+            if (isBatchFetching.value) return;
+            // 总是重新计算缺失海报的目标，因为列表可能更新
+            const targets = movies.value.filter(m => !m.poster);
+            if (targets.length === 0) return;
+            
+            isBatchFetching.value = true;
+            batchProgress.value = 0;
+            for (let i = 0; i < targets.length; i++) {
+                batchProgress.value = i + 1;
+                try {
+                    await new Promise(r => setTimeout(r, 200));
+                    const res = await fetch(`https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(targets[i].name)}&language=zh-CN`).then(r => r.json());
+                    const best = res.results?.find(x => x.poster_path) || res.results?.[0];
+                    if (best && best.poster_path) {
+                        const updatePayload = { 
+                            id: targets[i].id, 
+                            poster: `https://image.tmdb.org/t/p/w500${best.poster_path}`, 
+                            year: (best.release_date || best.first_air_date || '').substring(0, 4) 
+                        };
+                        
+                        // 静默更新：如果是在本地模式，直接修改 array；云模式走 saveData
+                        if (storageMode.value === 'local') {
+                            const idx = movies.value.findIndex(m => m.id === targets[i].id);
+                            if(idx!==-1) {
+                                movies.value[idx].poster = updatePayload.poster;
+                                movies.value[idx].year = updatePayload.year;
+                            }
+                        } else {
+                            await saveData('update', updatePayload);
+                        }
+                    }
+                } catch (e) {}
+            }
+            isBatchFetching.value = false;
+        };
+
+        const filteredMovies = computed(() => {
+            return movies.value.filter(m => {
+                const matchSearch = m.name.toLowerCase().includes(searchTerm.value.toLowerCase());
+                const matchCat = filterCat.value === 'all' || m.category === filterCat.value;
+                return matchSearch && matchCat;
+            }).sort((a, b) => b.addedAt - a.addedAt);
+        });
+
+        const searchTMDB = async () => {
+            if (!searchQuery.value) return;
+            searching.value = true;
+            try {
+                const res = await fetch(`https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(searchQuery.value)}&language=zh-CN`).then(r => r.json());
+                searchResults.value = res.results || [];
+            } finally { searching.value = false; }
+        };
+
+        const addFromResult = async (item) => {
+            const newItem = {
+                id: Date.now().toString(),
+                name: item.title || item.name,
+                category: item.media_type === 'tv' ? '电视剧' : '电影',
+                isWatched: false,
+                poster: item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : '',
+                year: (item.release_date || item.first_air_date || '').substring(0, 4),
+                addedAt: Date.now()
+            };
+            await saveData('set', newItem);
+            showAddModal.value = false;
+        };
+
+        const searchPosters = async (query) => {
+            if(!query) return; 
+            posterSearching.value = true; 
+            try {
+                const res = await fetch(`https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}&language=zh-CN`).then(r=>r.json());
+                if(res.results) posterResults.value = res.results.filter(i=>i.poster_path).map(i=>`https://image.tmdb.org/t/p/w500${i.poster_path}`);
+            } catch(e){} 
+            posterSearching.value = false;
+        };
+        
+        const getWebUrl = () => {
+            if (!editingMovie.value) return '';
+            const name = encodeURIComponent(editingMovie.value.name);
+            switch(webMode.value) {
+                case 'tmdb': return `https://www.themoviedb.org/search?query=${name}`;
+                case 'douban': return `https://www.bing.com/search?q=${name}+豆瓣+电影`;
+                case 'bing_img': return `https://www.bing.com/images/search?q=${name}+电影海报`;
+                case 'baike': return `https://baike.baidu.com/item/${name}`;
+                default: return '';
+            }
+        };
+
+        return {
+            movies, userId, loading, storageMode,
+            filterCat, searchTerm, filteredMovies, getCategoryCount,
+            missingPosterCount: computed(() => movies.value.filter(m => !m.poster).length),
+            editingMovie, webMode, isBatchFetching, batchProgress,
+            showAddModal, showImportModal, rawImportText, searchQuery, searchResults, searching,
+            showPosterSearch, posterResults, posterSearching,
+            togglePosterSearch: () => { showPosterSearch.value = !showPosterSearch.value; if(showPosterSearch.value) searchPosters(editingMovie.value.name); },
+            handleDrop: (e) => { const url = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'); if(url) editingMovie.value.poster = url; },
+            handleBatchImport, getWebUrl,
+            openEditModal: (m) => { editingMovie.value = JSON.parse(JSON.stringify(m)); webMode.value = 'tmdb'; },
+            closeEdit: async () => { 
+                if(editingMovie.value) { 
+                    // Save changes on close
+                    const target = movies.value.find(m=>m.id === editingMovie.value.id);
+                    // Only update if changed
+                    if(target && JSON.stringify(target) !== JSON.stringify(editingMovie.value)) {
+                         await saveData('update', editingMovie.value);
+                    }
+                } 
+                editingMovie.value = null; 
+            },
+            toggleWatch, 
+            deleteMovie: async () => { 
+                if(confirm("确认移除？")) { 
+                    await saveData('delete', { id: editingMovie.value.id }); 
+                    editingMovie.value = null; 
+                } 
+            },
+            searchAndShowResults: () => { showAddModal.value = true; searchQuery.value = searchTerm.value; searchTMDB(); },
+            openAddModal: () => { showAddModal.value = true; searchQuery.value = ''; searchResults.value = []; },
+            searchTMDB, addFromResult, handleImgError: (e) => e.target.style.opacity = '0'
+        };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>
